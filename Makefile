@@ -1,4 +1,4 @@
-TARGET := iphone:clang:latest:15.0
+TARGET := iphone:latest
 ARCHS = arm64
 DEBUG = 0
 FINALPACKAGE = 1
