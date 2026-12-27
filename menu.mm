@@ -546,35 +546,80 @@ NSArray<UIColor *> *colorValues = @[
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    
     gMenuController = self;
 
-    @try { [self loadSettings]; }
-    @catch (NSException *exception) { [self resetSettingsToDefaults]; }
+    @try {
+        [self loadSettings];
+    } @catch (NSException *exception) {
+        [self resetSettingsToDefaults];
+    }
 
-    CGFloat menuWidth = MIN(520.0, self.view.bounds.size.width - 28.0);
-    CGFloat menuHeight = MIN(620.0, self.view.bounds.size.height - 70.0);
+    CGFloat menuWidth = 430, menuHeight = 430;
     CGSize screenSize = self.view.bounds.size;
-    CGRect menuFrame = CGRectMake((screenSize.width - menuWidth) / 2.0,
-                                  (screenSize.height - menuHeight) / 2.0,
-                                  menuWidth, menuHeight);
+    CGRect menuFrame = CGRectMake((screenSize.width - menuWidth) / 2,
+                                  (screenSize.height - menuHeight) / 2,
+                                  menuWidth,
+                                  menuHeight);
 
     menuContainer = [[UIView alloc] initWithFrame:menuFrame];
     menuContainer.alpha = menuAlpha;
-    menuContainer.backgroundColor = [UIColor colorWithRed:0.035 green:0.035 blue:0.055 alpha:0.98];
-    menuContainer.layer.cornerRadius = 28.0;
+    menuContainer.backgroundColor = [UIColor colorWithRed:0.105 green:0.105 blue:0.115 alpha:0.96];
+    menuContainer.layer.cornerRadius = 24.0;
     menuContainer.layer.borderWidth = 1.0;
-    menuContainer.layer.borderColor = [UIColor colorWithRed:1.0 green:0.23 blue:0.67 alpha:0.35].CGColor;
+    menuContainer.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.08].CGColor;
     menuContainer.clipsToBounds = YES;
     [self.view addSubview:menuContainer];
 
-    CGFloat sidebarWidth = 76.0;
+    // Falling snowflake particles matching the reference UI
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIGraphicsBeginImageContextWithOptions(CGSizeMake(14, 14), NO, 0);
+        NSString *flakeStr = @"❄";
+        NSDictionary *attrs = @{
+            NSFontAttributeName: [UIFont systemFontOfSize:11 weight:UIFontWeightRegular],
+            NSForegroundColorAttributeName: [UIColor colorWithWhite:1.0 alpha:0.85]
+        };
+        CGSize strSize = [flakeStr sizeWithAttributes:attrs];
+        [flakeStr drawAtPoint:CGPointMake((14 - strSize.width) / 2.0, (14 - strSize.height) / 2.0) withAttributes:attrs];
+        UIImage *flakeImg = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+
+        if (flakeImg) {
+            CAEmitterLayer *snowLayer = [CAEmitterLayer layer];
+            snowLayer.emitterPosition = CGPointMake(menuWidth / 2.0, -10.0);
+            snowLayer.emitterSize = CGSizeMake(menuWidth, 1.0);
+            snowLayer.emitterShape = kCAEmitterLayerLine;
+            snowLayer.zPosition = 50;
+
+            CAEmitterCell *flake = [CAEmitterCell emitterCell];
+            flake.contents = (__bridge id)flakeImg.CGImage;
+            flake.birthRate = 3.5;
+            flake.lifetime = 8.0;
+            flake.velocity = 32.0;
+            flake.velocityRange = 16.0;
+            flake.yAcceleration = 6.0;
+            flake.emissionLongitude = M_PI;
+            flake.emissionRange = M_PI_4 * 0.6;
+            flake.spin = 0.6;
+            flake.spinRange = 1.2;
+            flake.scale = 0.75;
+            flake.scaleRange = 0.45;
+            flake.alphaSpeed = -0.06;
+
+            snowLayer.emitterCells = @[flake];
+            [menuContainer.layer addSublayer:snowLayer];
+        }
+    });
+
+    CGFloat sidebarWidth = 76;
     self.sidebarScroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, sidebarWidth, menuHeight)];
     self.sidebarScroll.showsVerticalScrollIndicator = NO;
-    self.sidebarScroll.backgroundColor = [UIColor colorWithRed:0.075 green:0.07 blue:0.11 alpha:0.98];
+    self.sidebarScroll.backgroundColor = [UIColor colorWithRed:0.075 green:0.075 blue:0.08 alpha:0.98];
     [menuContainer addSubview:self.sidebarScroll];
 
     sidebarView = [[UIView alloc] initWithFrame:CGRectZero];
     [self.sidebarScroll addSubview:sidebarView];
+
     contentView = [[UIView alloc] initWithFrame:CGRectMake(sidebarWidth, 0, menuWidth - sidebarWidth, menuHeight)];
     contentView.backgroundColor = UIColor.clearColor;
     [menuContainer addSubview:contentView];
@@ -587,48 +632,73 @@ NSArray<UIColor *> *colorValues = @[
     [self updateContentView];
 }
 
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    // The menu controller is reused by the host. Always clear the hidden state
-    // before it is shown again after the close button was pressed.
-    self.view.hidden = NO;
-    self.view.alpha = 1.0;
-    menuContainer.hidden = NO;
-    menuContainer.alpha = menuAlpha > 0.0 ? menuAlpha : 1.0;
-}
-
 - (void)buildSidebar {
-    NSArray<NSString *> *symbols = @[@"sparkles", @"square.grid.2x2.fill", @"bolt.fill", @"wrench.and.screwdriver.fill", @"slider.horizontal.3", @"info.circle.fill", @"play.rectangle.fill"];
-    CGFloat sidebarWidth = 76.0;
-    CGFloat itemSize = 46.0;
-    CGFloat spacing = 12.0;
-    CGFloat top = 16.0;
+    NSArray<NSString *> *sfSymbolNames = @[
+        @"scope",
+        @"eye.fill",
+        @"gamecontroller.fill",
+        @"wrench.and.screwdriver.fill",
+        @"square.grid.2x2.fill",
+        @"person.crop.circle",
+        @"info.circle"
+    ];
+    NSArray<UIImage *> *fallbackIcons = @[iconAimbot, iconEye, iconWeapon, iconMisc, iconSettings, iconAccount, iconVersion];
 
-    for (NSInteger i = 0; i < symbols.count; i++) {
-        UIView *item = [sidebarView viewWithTag:1000 + i];
-        if (!item) {
-            item = [[UIView alloc] initWithFrame:CGRectMake((sidebarWidth - itemSize) / 2.0,
-                                                              top + i * (itemSize + spacing), itemSize, itemSize)];
-            item.tag = 1000 + i;
-            UIView *bg = [[UIView alloc] initWithFrame:item.bounds];
-            bg.tag = 2000; bg.layer.cornerRadius = itemSize / 2.0;
-            [item addSubview:bg];
-            UIImageView *icon = [[UIImageView alloc] initWithFrame:CGRectMake(11, 11, 24, 24)];
-            icon.tag = 3000; icon.contentMode = UIViewContentModeScaleAspectFit;
-            [bg addSubview:icon];
-            UIButton *tap = [[UIButton alloc] initWithFrame:item.bounds];
-            tap.tag = i; [tap addTarget:self action:@selector(didTapTab:) forControlEvents:UIControlEventTouchUpInside];
-            [item addSubview:tap]; [sidebarView addSubview:item];
+    CGFloat sidebarWidth = 76;
+    CGFloat circleSize = 48;
+    CGFloat spacing = 12;
+    CGFloat topPadding = 14;
+
+    for (int i = 0; i < (int)sfSymbolNames.count; i++) {
+        UIView *tabItem = [sidebarView viewWithTag:1000 + i];
+        BOOL selected = (i == currentTab);
+
+        if (!tabItem) {
+            tabItem = [[UIView alloc] initWithFrame:CGRectMake((sidebarWidth - circleSize) / 2.0,
+                                                               topPadding + i * (circleSize + spacing),
+                                                               circleSize,
+                                                               circleSize)];
+            tabItem.tag = 1000 + i;
+
+            UIView *background = [[UIView alloc] initWithFrame:tabItem.bounds];
+            background.tag = 2000;
+            background.layer.cornerRadius = circleSize / 2.0;
+            background.clipsToBounds = YES;
+            [tabItem addSubview:background];
+
+            UIImageView *iconView = [[UIImageView alloc] initWithFrame:CGRectMake((circleSize - 22) / 2.0, (circleSize - 22) / 2.0, 22, 22)];
+            iconView.tag = 3000;
+            iconView.contentMode = UIViewContentModeScaleAspectFit;
+            [background addSubview:iconView];
+
+            UIButton *tap = [[UIButton alloc] initWithFrame:tabItem.bounds];
+            tap.backgroundColor = UIColor.clearColor;
+            tap.tag = i;
+            [tap addTarget:self action:@selector(didTapTab:) forControlEvents:UIControlEventTouchUpInside];
+            [tabItem addSubview:tap];
+
+            [sidebarView addSubview:tabItem];
         }
-        UIView *bg = [item viewWithTag:2000];
+
+        UIView *bg = [tabItem viewWithTag:2000];
         UIImageView *icon = [bg viewWithTag:3000];
-        bg.backgroundColor = i == currentTab ? [UIColor colorWithRed:1.0 green:0.23 blue:0.67 alpha:0.18] : [UIColor colorWithWhite:1 alpha:0.06];
-        bg.layer.borderWidth = i == currentTab ? 1.0 : 0.0;
-        bg.layer.borderColor = [UIColor colorWithRed:1.0 green:0.23 blue:0.67 alpha:0.75].CGColor;
-        icon.image = [[UIImage systemImageNamed:symbols[i]] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-        icon.tintColor = i == currentTab ? [UIColor colorWithRed:1.0 green:0.23 blue:0.67 alpha:1] : [UIColor colorWithWhite:0.65 alpha:1];
+
+        UIImage *symImg = [UIImage systemImageNamed:sfSymbolNames[i]];
+        if (!symImg) symImg = fallbackIcons[i];
+
+        bg.backgroundColor = selected
+            ? [UIColor colorWithRed:0.95 green:0.035 blue:0.06 alpha:0.95]
+            : [UIColor colorWithWhite:1.0 alpha:0.055];
+        bg.layer.borderWidth = selected ? 1.0 : 0.0;
+        bg.layer.borderColor = selected ? [UIColor colorWithRed:1.0 green:0.18 blue:0.18 alpha:0.95].CGColor : UIColor.clearColor.CGColor;
+
+        icon.image = [symImg imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        icon.tintColor = selected
+            ? [UIColor whiteColor]
+            : [UIColor colorWithWhite:0.68 alpha:1.0];
     }
-    CGFloat totalHeight = top * 2 + symbols.count * (itemSize + spacing);
+
+    CGFloat totalHeight = topPadding * 2 + sfSymbolNames.count * (circleSize + spacing);
     sidebarView.frame = CGRectMake(0, 0, sidebarWidth, totalHeight);
     self.sidebarScroll.contentSize = CGSizeMake(sidebarWidth, totalHeight);
 }
@@ -644,9 +714,9 @@ NSArray<UIColor *> *colorValues = @[
         UIView *bg = [prevTabItem viewWithTag:2000];
         UIImageView *icon = [bg viewWithTag:3000];
         [UIView animateWithDuration:0.2 animations:^{
-            bg.backgroundColor = [UIColor colorWithRed:29/255.0 green:44/255.0 blue:59/255.0 alpha:1.0];
+            bg.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.055];
             bg.layer.borderWidth = 0.0;
-            icon.tintColor = [UIColor colorWithRed:172/255.0 green:189/255.0 blue:206/255.0 alpha:1.0];
+            icon.tintColor = [UIColor colorWithWhite:0.68 alpha:1.0];
         }];
     }
 
@@ -654,10 +724,10 @@ NSArray<UIColor *> *colorValues = @[
         UIView *bg = [newTabItem viewWithTag:2000];
         UIImageView *icon = [bg viewWithTag:3000];
         [UIView animateWithDuration:0.2 animations:^{
-            bg.backgroundColor = [UIColor colorWithRed:27/255.0 green:50/255.0 blue:73/255.0 alpha:1.0];
+            bg.backgroundColor = [UIColor colorWithRed:0.95 green:0.035 blue:0.06 alpha:0.95];
             bg.layer.borderWidth = 1.0;
-            bg.layer.borderColor = [self.panelAccentColor colorWithAlphaComponent:0.55].CGColor;
-            icon.tintColor = self.panelAccentColor;
+            bg.layer.borderColor = [UIColor colorWithRed:1.0 green:0.18 blue:0.18 alpha:0.95].CGColor;
+            icon.tintColor = [UIColor whiteColor];
         }];
     }
 
@@ -692,6 +762,26 @@ __attribute__((always_inline)) void applyDiagonalMaskToView(UIView *view, CGFloa
 }
 
 - (void)updateContentView {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        Class cls = [UITapGestureRecognizer class];
+        SEL sel = NSSelectorFromString(@"addTargetBlock:");
+
+        if (![cls instancesRespondToSelector:sel]) {
+            IMP imp = imp_implementationWithBlock(^(id _self, void (^block)(UIGestureRecognizer *)) {
+                objc_setAssociatedObject(_self, "block", block, OBJC_ASSOCIATION_COPY_NONATOMIC);
+                [_self addTarget:_self action:@selector(_handleBlock:)];
+            });
+
+            class_addMethod(cls, sel, imp, "v@:@");
+
+            class_addMethod(cls, @selector(_handleBlock:), imp_implementationWithBlock(^(id _self, UIGestureRecognizer *gesture) {
+                void (^block)(UIGestureRecognizer *) = objc_getAssociatedObject(_self, "block");
+                if (block) block(gesture);
+            }), "v@:@");
+        }
+    });
+
     if (aimbotView) aimbotView.hidden = YES;
     if (visualsView) visualsView.hidden = YES;
     if (weaponView) weaponView.hidden = YES;
@@ -700,71 +790,195 @@ __attribute__((always_inline)) void applyDiagonalMaskToView(UIView *view, CGFloa
     if (accountView) accountView.hidden = YES;
     if (versionView) versionView.hidden = YES;
 
-    for (UIView *sub in [contentView.subviews copy]) {
-        if (sub.tag == 9999) [sub removeFromSuperview];
+    for (UIView *sub in contentView.subviews) {
+        if (sub.tag == 9999) {
+            [sub removeFromSuperview];
+        }
     }
 
-    CGFloat pad = 16.0;
-    CGFloat width = contentView.bounds.size.width - pad * 2.0;
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(pad, 14, width, 84)];
+    CGFloat paddingSide = 12;
+    CGFloat paddingTop = 12;
+    CGFloat headerHeight = 38;
+    CGFloat contentWidth = contentView.bounds.size.width;
+
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(paddingSide, paddingTop, contentWidth - paddingSide * 2, headerHeight)];
     header.tag = 9999;
+    header.backgroundColor = UIColor.clearColor;
+    header.userInteractionEnabled = YES;
     [contentView addSubview:header];
 
-    UILabel *brand = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, width - 82, 34)];
-    brand.text = @"KITTYHUB";
-    brand.textColor = [UIColor colorWithWhite:0.96 alpha:1];
-    brand.font = [UIFont systemFontOfSize:25 weight:UIFontWeightBlack];
-    [header addSubview:brand];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
+    pan.delaysTouchesBegan = NO;
+    pan.cancelsTouchesInView = NO;
+    [header addGestureRecognizer:pan];
 
-    UILabel *caption = [[UILabel alloc] initWithFrame:CGRectMake(0, 37, width - 82, 20)];
-    caption.text = currentTab == MenuTabAccount ? @"social chaos, but make it cute" : @"no thoughts · just vibes · very online";
-    caption.textColor = [UIColor colorWithRed:0.22 green:0.93 blue:1 alpha:1];
-    caption.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightBold];
-    [header addSubview:caption];
+    NSArray<NSString *> *sfSymbolNames = @[
+        @"scope",
+        @"eye.fill",
+        @"gamecontroller.fill",
+        @"wrench.and.screwdriver.fill",
+        @"square.grid.2x2.fill",
+        @"person.crop.circle",
+        @"info.circle"
+    ];
+    NSArray *fallbackIcons = @[iconAimbot, iconEye, iconWeapon, iconMisc, iconSettings, iconAccount, iconVersion];
+    NSArray *titles = @[
+        LocalizedStringObjC(ENCRYPT_NS("AIMBOT")),
+        LocalizedStringObjC(ENCRYPT_NS("ESP")),
+        LocalizedStringObjC(ENCRYPT_NS("WEAPON")),
+        LocalizedStringObjC(ENCRYPT_NS("MISC")),
+        LocalizedStringObjC(ENCRYPT_NS("SETTINGS")),
+        LocalizedStringObjC(@"INFO"),
+        LocalizedStringObjC(ENCRYPT_NS("VERSION"))
+    ];
 
-    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
-    close.frame = CGRectMake(width - 42, 2, 42, 42);
-    close.layer.cornerRadius = 21; close.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
-    [close setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
-    close.tintColor = [UIColor colorWithRed:1.0 green:0.23 blue:0.67 alpha:1];
-    [close addTarget:self action:@selector(closeMenuFromKittyHeader:) forControlEvents:UIControlEventTouchUpInside];
-    [header addSubview:close];
+    CGFloat btnSize = headerHeight;
+    CGFloat btnSpacing = 6;
+    CGFloat rightButtonsWidth = btnSize * 3 + btnSpacing * 2;
+    CGFloat pillWidth = header.bounds.size.width - rightButtonsWidth - 8;
 
-    UIView *socialStrip = [[UIView alloc] initWithFrame:CGRectMake(0, 62, width, 22)];
-    [header addSubview:socialStrip];
-    NSArray *socials = @[@"FACEBOOK", @"INSTAGRAM", @"LINE", @"EMAIL", @"TIKTOK", @"APPLE", @"YOUTUBE"];
-    CGFloat cellW = width / socials.count;
-    for (NSInteger i = 0; i < socials.count; i++) {
-        UILabel *social = [[UILabel alloc] initWithFrame:CGRectMake(i * cellW, 0, cellW, 20)];
-        social.text = socials[i]; social.textAlignment = NSTextAlignmentCenter;
-        social.textColor = i % 2 ? [UIColor colorWithRed:1.0 green:0.23 blue:0.67 alpha:1] : [UIColor colorWithRed:0.22 green:0.93 blue:1 alpha:1];
-        social.font = [UIFont monospacedSystemFontOfSize:7 weight:UIFontWeightBlack];
-        [socialStrip addSubview:social];
+    // Left title pill
+    UIView *titlePill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, pillWidth, headerHeight)];
+    titlePill.backgroundColor = [UIColor colorWithRed:0.16 green:0.16 blue:0.17 alpha:1.0];
+    titlePill.layer.cornerRadius = 20.0;
+    titlePill.layer.borderWidth = 1.0;
+    titlePill.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.06].CGColor;
+    titlePill.clipsToBounds = YES;
+    [header addSubview:titlePill];
+
+    UIImage *iconImage = [UIImage systemImageNamed:sfSymbolNames[currentTab]];
+    if (!iconImage) iconImage = fallbackIcons[currentTab];
+    iconImage = [iconImage imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+
+    UIImageView *iconView = [[UIImageView alloc] initWithImage:iconImage];
+    iconView.tintColor = self.panelAccentColor;
+    iconView.frame = CGRectMake(12, (headerHeight - 18) / 2.0, 18, 18);
+    iconView.contentMode = UIViewContentModeScaleAspectFit;
+    [titlePill addSubview:iconView];
+
+    UILabel *title = [[UILabel alloc] init];
+    title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    title.textColor = [UIColor colorWithRed:0.96 green:0.08 blue:0.10 alpha:1.0];
+    title.text = @"MODDER - 模组製作者";
+    CGFloat titleX = CGRectGetMaxX(iconView.frame) + 7;
+    title.frame = CGRectMake(titleX, 0, pillWidth - titleX - 10, headerHeight);
+    [titlePill addSubview:title];
+
+    UILabel *kittyCaption = [[UILabel alloc] initWithFrame:CGRectMake(12, headerHeight - 15, pillWidth - 24, 12)];
+    kittyCaption.text = @"Copyright © loststick. All rights reserved";
+    kittyCaption.textColor = [UIColor colorWithWhite:0.62 alpha:1.0];
+    kittyCaption.font = [UIFont monospacedSystemFontOfSize:7 weight:UIFontWeightBold];
+    [titlePill addSubview:kittyCaption];
+
+    // Right circular action buttons: Save, Moon (theme), Close
+    NSArray<NSString *> *actionSymbols = @[@"square.and.arrow.down", @"moon.fill", @"xmark"];
+    __weak __typeof__(self) weakSelf = self;
+    for (int b = 0; b < 3; b++) {
+        CGFloat bx = pillWidth + 8 + b * (btnSize + btnSpacing);
+        UIButton *circleBtn = [[UIButton alloc] initWithFrame:CGRectMake(bx, 0, btnSize, btnSize)];
+        circleBtn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.055];
+        circleBtn.layer.cornerRadius = btnSize / 2.0;
+        circleBtn.layer.borderWidth = 1.0;
+        circleBtn.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.06].CGColor;
+
+        UIImage *btnImg = [[UIImage systemImageNamed:actionSymbols[b]] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        [circleBtn setImage:btnImg forState:UIControlStateNormal];
+        circleBtn.tintColor = [UIColor colorWithWhite:0.82 alpha:1.0];
+
+        [circleBtn addAction:[UIAction actionWithHandler:^(__kindof UIAction * _Nonnull action) {
+            __strong __typeof__(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (b == 0) {
+                [strongSelf saveSettings];
+                UIImage *okImg = [[UIImage systemImageNamed:@"checkmark"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+                [circleBtn setImage:okImg forState:UIControlStateNormal];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [circleBtn setImage:btnImg forState:UIControlStateNormal];
+                });
+            } else if (b == 1) {
+                static BOOL darkBoost = NO;
+                darkBoost = !darkBoost;
+                [UIView animateWithDuration:0.2 animations:^{
+                    strongSelf->menuContainer.backgroundColor = darkBoost
+                        ? [UIColor colorWithRed:11/255.0 green:18/255.0 blue:26/255.0 alpha:0.97]
+                        : [UIColor colorWithRed:18/255.0 green:29/255.0 blue:41/255.0 alpha:0.95];
+                }];
+            } else if (b == 2) {
+                __ZZeTgkAiCj();
+            }
+        }] forControlEvents:UIControlEventTouchUpInside];
+
+        [header addSubview:circleBtn];
     }
 
-    CGFloat startY = CGRectGetMaxY(header.frame) + 6;
-    CGRect frame = CGRectMake(0, startY, contentView.bounds.size.width, contentView.bounds.size.height - startY);
+    CGFloat startY = CGRectGetMaxY(header.frame) + 12;
+    CGRect contentFrame = CGRectMake(0, startY, contentView.bounds.size.width, contentView.bounds.size.height - startY);
+
     switch (currentTab) {
-        case MenuTabAimbot: if (!aimbotView) { aimbotView = [[UIView alloc] initWithFrame:frame]; [self buildAimbotViewInto:aimbotView startY:0]; [contentView addSubview:aimbotView]; } aimbotView.hidden = NO; break;
-        case MenuTabVisuals: if (!visualsView) { visualsView = [[UIView alloc] initWithFrame:frame]; [self buildVisualsViewInto:visualsView startY:0]; [contentView addSubview:visualsView]; } visualsView.hidden = NO; break;
-        case MenuTabWeapon: if (!weaponView) { weaponView = [[UIView alloc] initWithFrame:frame]; [self buildWeaponViewInto:weaponView startY:0]; [contentView addSubview:weaponView]; } weaponView.hidden = NO; break;
-        case MenuTabMisc: if (!miscView) { miscView = [[UIView alloc] initWithFrame:frame]; [self buildMiscViewInto:miscView startY:0]; [contentView addSubview:miscView]; } miscView.hidden = NO; break;
-        case MenuTabSettings: if (!settingsView) { settingsView = [[UIView alloc] initWithFrame:frame]; [self buildSettingsViewInto:settingsView startY:0]; [contentView addSubview:settingsView]; } settingsView.hidden = NO; break;
-        case MenuTabAccount: if (!accountView) { accountView = [[UIView alloc] initWithFrame:frame]; [self buildAccountViewInto:accountView startY:0]; [contentView addSubview:accountView]; } accountView.hidden = NO; break;
-        case MenuTabVersion: if (!versionView) { versionView = [[UIView alloc] initWithFrame:frame]; [self buildVersionViewInto:versionView startY:0]; [contentView addSubview:versionView]; } versionView.hidden = NO; break;
+            case MenuTabAimbot:
+            if (!aimbotView) {
+                aimbotView = [[UIView alloc] initWithFrame:contentFrame];
+                aimbotView.backgroundColor = UIColor.clearColor;
+                [self buildAimbotViewInto:aimbotView startY:0];
+                [contentView addSubview:aimbotView];
+            }
+            aimbotView.hidden = NO;
+            break;
+        case MenuTabVisuals:
+            if (!visualsView) {
+                visualsView = [[UIView alloc] initWithFrame:contentFrame];
+                visualsView.backgroundColor = UIColor.clearColor;
+                [self buildVisualsViewInto:visualsView startY:0];
+                [contentView addSubview:visualsView];
+            }
+            visualsView.hidden = NO;
+            break;
+            case MenuTabWeapon:
+            if (!weaponView) {
+                weaponView = [[UIView alloc] initWithFrame:contentFrame];
+                weaponView.backgroundColor = UIColor.clearColor;
+                [self buildWeaponViewInto:weaponView startY:0];
+                [contentView addSubview:weaponView];
+            }
+            weaponView.hidden = NO;
+            break;
+        case MenuTabMisc:
+            if (!miscView) {
+                miscView = [[UIView alloc] initWithFrame:contentFrame];
+                miscView.backgroundColor = UIColor.clearColor;
+                [self buildMiscViewInto:miscView startY:0];
+                [contentView addSubview:miscView];
+            }
+            miscView.hidden = NO;
+            break;
+        case MenuTabSettings:
+            if (!settingsView) {
+                settingsView = [[UIView alloc] initWithFrame:contentFrame];
+                settingsView.backgroundColor = UIColor.clearColor;
+                [self buildSettingsViewInto:settingsView startY:0];
+                [contentView addSubview:settingsView];
+            }
+            settingsView.hidden = NO;
+            break;
+        case MenuTabAccount:
+            if (!accountView) {
+                accountView = [[UIView alloc] initWithFrame:contentFrame];
+                accountView.backgroundColor = UIColor.clearColor;
+                [self buildAccountViewInto:accountView startY:0];
+                [contentView addSubview:accountView];
+            }
+            accountView.hidden = NO;
+            break;
+        case MenuTabVersion:
+            if (!versionView) {
+                versionView = [[UIView alloc] initWithFrame:contentFrame];
+                versionView.backgroundColor = UIColor.clearColor;
+                [self buildVersionViewInto:versionView startY:0];
+                [contentView addSubview:versionView];
+            }
+            versionView.hidden = NO;
+            break;
     }
-}
-
-- (void)closeMenuFromKittyHeader:(UIButton *)sender {
-    // Do not call the host toggle here: this controller can be presented while
-    // the host is already processing its summon event, which closes it again.
-    // Hide only the panel and leave the controller alive for the next summon.
-    [UIView animateWithDuration:0.16 animations:^{
-        self->menuContainer.alpha = 0.0;
-    } completion:^(BOOL finished) {
-        self->menuContainer.hidden = YES;
-        self->menuContainer.alpha = self->menuAlpha > 0.0 ? self->menuAlpha : 1.0;
-    }];
 }
 
 - (void)handleWarningPress:(UILongPressGestureRecognizer *)gesture {
