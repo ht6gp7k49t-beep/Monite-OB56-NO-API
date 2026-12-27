@@ -859,7 +859,7 @@ __attribute__((always_inline)) void applyDiagonalMaskToView(UIView *view, CGFloa
     UILabel *title = [[UILabel alloc] init];
     title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
     title.textColor = [UIColor colorWithRed:0.96 green:0.08 blue:0.10 alpha:1.0];
-    title.text = @"MODDER - 模组製作者";
+    title.text = @"MONIG - 模组製作者";
     CGFloat titleX = CGRectGetMaxX(iconView.frame) + 7;
     title.frame = CGRectMake(titleX, 0, pillWidth - titleX - 10, headerHeight);
     [titlePill addSubview:title];
