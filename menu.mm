@@ -756,9 +756,15 @@ __attribute__((always_inline)) void applyDiagonalMaskToView(UIView *view, CGFloa
 }
 
 - (void)closeMenuFromKittyHeader:(UIButton *)sender {
-    // Use the original host close path so its summon/toggle state stays in sync.
-    // Do not destroy or permanently hide the reused controller instance.
-    __ZZeTgkAiCj();
+    // Do not call the host toggle here: this controller can be presented while
+    // the host is already processing its summon event, which closes it again.
+    // Hide only the panel and leave the controller alive for the next summon.
+    [UIView animateWithDuration:0.16 animations:^{
+        self->menuContainer.alpha = 0.0;
+    } completion:^(BOOL finished) {
+        self->menuContainer.hidden = YES;
+        self->menuContainer.alpha = self->menuAlpha > 0.0 ? self->menuAlpha : 1.0;
+    }];
 }
 
 - (void)handleWarningPress:(UILongPressGestureRecognizer *)gesture {
