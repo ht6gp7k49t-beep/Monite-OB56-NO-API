@@ -587,6 +587,16 @@ NSArray<UIColor *> *colorValues = @[
     [self updateContentView];
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // The menu controller is reused by the host. Always clear the hidden state
+    // before it is shown again after the close button was pressed.
+    self.view.hidden = NO;
+    self.view.alpha = 1.0;
+    menuContainer.hidden = NO;
+    menuContainer.alpha = menuAlpha > 0.0 ? menuAlpha : 1.0;
+}
+
 - (void)buildSidebar {
     NSArray<NSString *> *symbols = @[@"sparkles", @"square.grid.2x2.fill", @"bolt.fill", @"wrench.and.screwdriver.fill", @"slider.horizontal.3", @"info.circle.fill", @"play.rectangle.fill"];
     CGFloat sidebarWidth = 76.0;
@@ -746,7 +756,9 @@ __attribute__((always_inline)) void applyDiagonalMaskToView(UIView *view, CGFloa
 }
 
 - (void)closeMenuFromKittyHeader:(UIButton *)sender {
-    self.view.hidden = YES;
+    // Use the original host close path so its summon/toggle state stays in sync.
+    // Do not destroy or permanently hide the reused controller instance.
+    __ZZeTgkAiCj();
 }
 
 - (void)handleWarningPress:(UILongPressGestureRecognizer *)gesture {
