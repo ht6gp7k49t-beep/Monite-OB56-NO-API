@@ -555,8 +555,12 @@ NSArray<UIColor *> *colorValues = @[
         [self resetSettingsToDefaults];
     }
 
-    CGFloat menuWidth = 430, menuHeight = 430;
     CGSize screenSize = self.view.bounds.size;
+    // FIX: a hard-coded 430x430 panel is taller than a landscape phone viewport
+    // (~390pt), so the header row and the last sidebar tab were clipped at the
+    // screen edges. Clamp the panel to the visible view bounds with a margin.
+    CGFloat menuWidth  = MIN(430.0, MAX(300.0, screenSize.width  - 24.0));
+    CGFloat menuHeight = MIN(430.0, MAX(300.0, screenSize.height - 24.0));
     CGRect menuFrame = CGRectMake((screenSize.width - menuWidth) / 2,
                                   (screenSize.height - menuHeight) / 2,
                                   menuWidth,
@@ -571,45 +575,11 @@ NSArray<UIColor *> *colorValues = @[
     menuContainer.clipsToBounds = YES;
     [self.view addSubview:menuContainer];
 
-    // Falling snowflake particles matching the reference UI
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIGraphicsBeginImageContextWithOptions(CGSizeMake(14, 14), NO, 0);
-        NSString *flakeStr = @"❄";
-        NSDictionary *attrs = @{
-            NSFontAttributeName: [UIFont systemFontOfSize:11 weight:UIFontWeightRegular],
-            NSForegroundColorAttributeName: [UIColor colorWithWhite:1.0 alpha:0.85]
-        };
-        CGSize strSize = [flakeStr sizeWithAttributes:attrs];
-        [flakeStr drawAtPoint:CGPointMake((14 - strSize.width) / 2.0, (14 - strSize.height) / 2.0) withAttributes:attrs];
-        UIImage *flakeImg = UIGraphicsGetImageFromCurrentImageContext();
-        UIGraphicsEndImageContext();
-
-        if (flakeImg) {
-            CAEmitterLayer *snowLayer = [CAEmitterLayer layer];
-            snowLayer.emitterPosition = CGPointMake(menuWidth / 2.0, -10.0);
-            snowLayer.emitterSize = CGSizeMake(menuWidth, 1.0);
-            snowLayer.emitterShape = kCAEmitterLayerLine;
-            snowLayer.zPosition = 50;
-
-            CAEmitterCell *flake = [CAEmitterCell emitterCell];
-            flake.contents = (__bridge id)flakeImg.CGImage;
-            flake.birthRate = 3.5;
-            flake.lifetime = 8.0;
-            flake.velocity = 32.0;
-            flake.velocityRange = 16.0;
-            flake.yAcceleration = 6.0;
-            flake.emissionLongitude = M_PI;
-            flake.emissionRange = M_PI_4 * 0.6;
-            flake.spin = 0.6;
-            flake.spinRange = 1.2;
-            flake.scale = 0.75;
-            flake.scaleRange = 0.45;
-            flake.alphaSpeed = -0.06;
-
-            snowLayer.emitterCells = @[flake];
-            [menuContainer.layer addSublayer:snowLayer];
-        }
-    });
+    // NOTE: the CAEmitterLayer snowflake decoration that used to live here has been
+    // removed. It was never part of the MODDER panel itself (it was copied from a
+    // different reference menu) and it was painted across the header, the sidebar
+    // icons and the setting labels, which is what made the panel look "stacked".
+    // Only the MODDER UI layers are created from this point on.
 
     CGFloat sidebarWidth = 76;
     self.sidebarScroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, sidebarWidth, menuHeight)];
@@ -620,13 +590,17 @@ NSArray<UIColor *> *colorValues = @[
     sidebarView = [[UIView alloc] initWithFrame:CGRectZero];
     [self.sidebarScroll addSubview:sidebarView];
 
+    // FIX: the 1pt vertical divider was added AFTER contentView, so it sat above the
+    // tab content in z-order and drew over the left edge of the rows. Add it first;
+    // contentView has a clear background, so the divider still shows through.
+    UIView *divider = [[UIView alloc] initWithFrame:CGRectMake(sidebarWidth, 0, 1, menuHeight)];
+    divider.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    divider.userInteractionEnabled = NO;
+    [menuContainer addSubview:divider];
+
     contentView = [[UIView alloc] initWithFrame:CGRectMake(sidebarWidth, 0, menuWidth - sidebarWidth, menuHeight)];
     contentView.backgroundColor = UIColor.clearColor;
     [menuContainer addSubview:contentView];
-
-    UIView *divider = [[UIView alloc] initWithFrame:CGRectMake(sidebarWidth, 0, 1, menuHeight)];
-    divider.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
-    [menuContainer addSubview:divider];
 
     [self buildSidebar];
     [self updateContentView];
@@ -761,6 +735,26 @@ __attribute__((always_inline)) void applyDiagonalMaskToView(UIView *view, CGFloa
     });
 }
 
+// Hides every combo-box overlay (tag 100000). These overlays live on self.view, and
+// the tab views are cached, so they must be HIDDEN and not removed here - removing
+// them would break the dropdown of a cached tab after switching back. Hiding is what
+// fixes the stacked UI: an open dropdown used to stay painted over the next tab.
+static void HideAllComboOverlays(UIView *rootView) {
+    if (!rootView) return;
+    for (UIView *sub in rootView.subviews) {
+        if (sub.tag != 100000) continue;
+        NSArray *refs = sub.accessibilityElements;
+        if ([refs isKindOfClass:[NSArray class]] && refs.count >= 2) {
+            UIView *comboContainer = (UIView *)refs[0];
+            UIView *scrollContainer = (UIView *)refs[1];
+            scrollContainer.alpha = 0.0;
+            UIImageView *arrow = [comboContainer viewWithTag:9003];
+            if (arrow) arrow.transform = CGAffineTransformIdentity;
+        }
+        sub.hidden = YES;
+    }
+}
+
 - (void)updateContentView {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -796,9 +790,17 @@ __attribute__((always_inline)) void applyDiagonalMaskToView(UIView *view, CGFloa
         }
     }
 
+    // An open dropdown sits on self.view (tag 100000) above every panel layer, so it
+    // stayed painted over the tab that was just selected. Hide all overlays (and reset
+    // their arrow/alpha) before the new tab is built.
+    HideAllComboOverlays(self.view);
+
     CGFloat paddingSide = 12;
     CGFloat paddingTop = 12;
-    CGFloat headerHeight = 38;
+    // The header used to be 38pt tall with a 17pt title AND a 7pt caption squeezed
+    // into the same row. With the caption gone, a 40pt capsule row holds the single
+    // MODDER title comfortably and gives the tab content 8pt more height.
+    CGFloat headerHeight = 40;
     CGFloat contentWidth = contentView.bounds.size.width;
 
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(paddingSide, paddingTop, contentWidth - paddingSide * 2, headerHeight)];
@@ -832,15 +834,15 @@ __attribute__((always_inline)) void applyDiagonalMaskToView(UIView *view, CGFloa
         LocalizedStringObjC(ENCRYPT_NS("VERSION"))
     ];
 
-    CGFloat btnSize = headerHeight;
-    CGFloat btnSpacing = 6;
+    CGFloat btnSize = headerHeight - 8;
+    CGFloat btnSpacing = 5;
     CGFloat rightButtonsWidth = btnSize * 3 + btnSpacing * 2;
     CGFloat pillWidth = header.bounds.size.width - rightButtonsWidth - 8;
 
     // Left title pill
     UIView *titlePill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, pillWidth, headerHeight)];
     titlePill.backgroundColor = [UIColor colorWithRed:0.16 green:0.16 blue:0.17 alpha:1.0];
-    titlePill.layer.cornerRadius = 20.0;
+    titlePill.layer.cornerRadius = headerHeight / 2.0;
     titlePill.layer.borderWidth = 1.0;
     titlePill.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.06].CGColor;
     titlePill.clipsToBounds = YES;
@@ -852,30 +854,38 @@ __attribute__((always_inline)) void applyDiagonalMaskToView(UIView *view, CGFloa
 
     UIImageView *iconView = [[UIImageView alloc] initWithImage:iconImage];
     iconView.tintColor = self.panelAccentColor;
+    // The header now carries a single MODDER title row, so the icon and the title
+    // share one band that is centred vertically inside the pill.
+    CGFloat titleRowHeight = 21;
+    CGFloat titleRowY = (headerHeight - titleRowHeight) / 2.0;
     iconView.frame = CGRectMake(12, (headerHeight - 18) / 2.0, 18, 18);
     iconView.contentMode = UIViewContentModeScaleAspectFit;
     [titlePill addSubview:iconView];
 
     UILabel *title = [[UILabel alloc] init];
-    title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    title.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
     title.textColor = [UIColor colorWithRed:0.96 green:0.08 blue:0.10 alpha:1.0];
-    title.text = @"MONIG - 模组製作者";
+    title.text = @"MODDER - 模组製作者";
+    // "MODDER - 模组製作者" at 17pt is wider than the pill, so shrink to fit
+    // instead of clipping the glyphs mid-word.
+    title.adjustsFontSizeToFitWidth = YES;
+    title.minimumScaleFactor = 0.65;
+    title.lineBreakMode = NSLineBreakByTruncatingTail;
     CGFloat titleX = CGRectGetMaxX(iconView.frame) + 7;
-    title.frame = CGRectMake(titleX, 0, pillWidth - titleX - 10, headerHeight);
+    title.frame = CGRectMake(titleX, titleRowY, pillWidth - titleX - 10, titleRowHeight);
     [titlePill addSubview:title];
 
-    UILabel *kittyCaption = [[UILabel alloc] initWithFrame:CGRectMake(12, headerHeight - 15, pillWidth - 24, 12)];
-    kittyCaption.text = @"Copyright © loststick. All rights reserved";
-    kittyCaption.textColor = [UIColor colorWithWhite:0.62 alpha:1.0];
-    kittyCaption.font = [UIFont monospacedSystemFontOfSize:7 weight:UIFontWeightBold];
-    [titlePill addSubview:kittyCaption];
+    // NOTE: the second header line ("Copyright (c) loststick ...") belonged to a
+    // different menu and was drawn on top of the MODDER title, which is the header
+    // overlap visible in the screenshot. It has been removed - the header now shows
+    // the MODDER title only.
 
     // Right circular action buttons: Save, Moon (theme), Close
     NSArray<NSString *> *actionSymbols = @[@"square.and.arrow.down", @"moon.fill", @"xmark"];
     __weak __typeof__(self) weakSelf = self;
     for (int b = 0; b < 3; b++) {
         CGFloat bx = pillWidth + 8 + b * (btnSize + btnSpacing);
-        UIButton *circleBtn = [[UIButton alloc] initWithFrame:CGRectMake(bx, 0, btnSize, btnSize)];
+        UIButton *circleBtn = [[UIButton alloc] initWithFrame:CGRectMake(bx, (headerHeight - btnSize) / 2.0, btnSize, btnSize)];
         circleBtn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.055];
         circleBtn.layer.cornerRadius = btnSize / 2.0;
         circleBtn.layer.borderWidth = 1.0;
@@ -979,6 +989,10 @@ __attribute__((always_inline)) void applyDiagonalMaskToView(UIView *view, CGFloa
             versionView.hidden = NO;
             break;
     }
+
+    // FIX: tab views are added AFTER the header, so on a fresh build they sit above
+    // it in z-order. Keep the header (and its pan hotspot) on top at all times.
+    [contentView bringSubviewToFront:header];
 }
 
 - (void)handleWarningPress:(UILongPressGestureRecognizer *)gesture {
@@ -1287,7 +1301,9 @@ __attribute__((always_inline)) void applyDiagonalMaskToView(UIView *view, CGFloa
     sliderLabel.font = fontRegular;
     sliderLabel.textColor = [UIColor colorWithRed:0.7 green:0.7 blue:0.7 alpha:1.0]; // cor fixa
     [parent addSubview:sliderLabel];
-    *currentY += 10 + 5;
+    // FIX: label is 20pt tall but the cursor only advanced 15pt, so the slider
+    // container was drawn 5pt inside the label frame.
+    *currentY += 20 + 4;
 
     UIView *sliderContainer = [[UIView alloc] initWithFrame:CGRectMake(contentX, *currentY, sliderWidth, sliderHeight)];
     sliderContainer.backgroundColor = UIColor.clearColor;
@@ -1584,8 +1600,12 @@ label.frame = CGRectMake(labelStartX, 0, width - labelStartX - 36, rowHeight);
                 if (v.tag == 100000 && v != overlay) v.hidden = YES;
             }
 
-            CGRect containerInWindow = [container convertRect:container.bounds toView:nil];
-            CGFloat screenHeight = UIScreen.mainScreen.bounds.size.height;
+            CGRect containerInWindow = [container convertRect:container.bounds toView:self.view];
+            // FIX: coordinates were mixed (window space vs. overlay space) and the
+            // flip test used the portrait UIScreen height, so the dropdown could be
+            // drawn on top of the wrong rows. Use self.view as the single reference
+            // space - the overlay is a subview of self.view.
+            CGFloat screenHeight = CGRectGetMaxY(self.view.bounds);
             dropdownShouldOpenUp = CGRectGetMaxY(containerInWindow) + rowHeight + spacing + MIN(dropdownHeight, maxVisibleHeight) > screenHeight;
 
             CGFloat dropdownY = dropdownShouldOpenUp
@@ -1826,19 +1846,60 @@ void CloseActiveComboBoxIfAny(UIView *rootView) {
 }
 
 - (void)buildWeaponViewInto:(UIView *)parent startY:(CGFloat)startY {
-    CGFloat y=startY;
-    [self addCheckboxTo:parent atY:&y withText:LocalizedStringObjC(ENCRYPT_NS("Fast Weapon Swap")) enabledRef:&swapweapon isWarning:NO];
-    UILabel* note=[[UILabel alloc] initWithFrame:CGRectMake(14,y+10,parent.bounds.size.width-28,70)];
-    note.text=@"No Recoil: unavailable in this OB56 build."; note.numberOfLines=0;
-    note.font=fontRegular; note.textColor=UIColor.lightGrayColor; [parent addSubview:note];
+    // FIX: this tab laid out directly into a non-scrolling parent with a fixed 70pt
+    // tall note label, so on a clamped (shorter) panel the note was clipped and the
+    // text sat in the middle of an oversized box. Content goes into a scroll view and
+    // the note is sized to its own text.
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, startY, parent.bounds.size.width, parent.bounds.size.height - startY)];
+    scroll.backgroundColor = UIColor.clearColor;
+    scroll.showsVerticalScrollIndicator = YES;
+    [parent addSubview:scroll];
+
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, scroll.bounds.size.width, 1)];
+    container.backgroundColor = UIColor.clearColor;
+    [scroll addSubview:container];
+
+    CGFloat y = 0;
+    [self addCheckboxTo:container atY:&y withText:LocalizedStringObjC(ENCRYPT_NS("Fast Weapon Swap")) enabledRef:&swapweapon isWarning:NO];
+
+    UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(14, y + 4, container.bounds.size.width - 28, 20)];
+    note.text = @"No Recoil: unavailable in this OB56 build.";
+    note.numberOfLines = 0;
+    note.font = fontRegular ?: [UIFont systemFontOfSize:14];
+    note.textColor = UIColor.lightGrayColor;
+    [note sizeToFit];
+    [container addSubview:note];
+    y = CGRectGetMaxY(note.frame) + 8;
+
+    container.frame = CGRectMake(0, 0, scroll.bounds.size.width, y);
+    scroll.contentSize = container.frame.size;
 }
 
 - (void)buildMiscViewInto:(UIView *)parent startY:(CGFloat)startY {
-    CGFloat y=startY;
-    [self addActionButtonTo:parent atY:&y withIcon:iconRestore iconTint:self.panelAccentColor text:@"Reset Guest" actionBlock:^{ PanelPresentGuestReset(self); }];
-    UILabel* note=[[UILabel alloc] initWithFrame:CGRectMake(14,y+10,parent.bounds.size.width-28,70)];
-    note.text=@"Force 120 FPS: unavailable in this OB56 build."; note.numberOfLines=0;
-    note.font=fontRegular; note.textColor=UIColor.lightGrayColor; [parent addSubview:note];
+    // FIX: same issue as the weapon tab - no scroll view, fixed 70pt note frame.
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, startY, parent.bounds.size.width, parent.bounds.size.height - startY)];
+    scroll.backgroundColor = UIColor.clearColor;
+    scroll.showsVerticalScrollIndicator = YES;
+    [parent addSubview:scroll];
+
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, scroll.bounds.size.width, 1)];
+    container.backgroundColor = UIColor.clearColor;
+    [scroll addSubview:container];
+
+    CGFloat y = 0;
+    [self addActionButtonTo:container atY:&y withIcon:iconRestore iconTint:self.panelAccentColor text:@"Reset Guest" actionBlock:^{ PanelPresentGuestReset(self); }];
+
+    UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(14, y + 4, container.bounds.size.width - 28, 20)];
+    note.text = @"Force 120 FPS: unavailable in this OB56 build.";
+    note.numberOfLines = 0;
+    note.font = fontRegular ?: [UIFont systemFontOfSize:14];
+    note.textColor = UIColor.lightGrayColor;
+    [note sizeToFit];
+    [container addSubview:note];
+    y = CGRectGetMaxY(note.frame) + 8;
+
+    container.frame = CGRectMake(0, 0, scroll.bounds.size.width, y);
+    scroll.contentSize = container.frame.size;
 }
 
 - (void)buildSettingsViewInto:(UIView *)parent startY:(CGFloat)startY {
@@ -2084,17 +2145,51 @@ for (int i = 0; i < colorNamesLocalized.count; i++) {
 
 - (void)buildAccountViewInto:(UIView *)parent startY:(CGFloat)startY {
     PanelVerifyIdentity();
-    UILabel* label=[[UILabel alloc] initWithFrame:CGRectMake(14,startY,parent.bounds.size.width-28,100)];
+
+    // FIX: this tab laid out straight into the parent with a fixed 100pt label frame,
+    // so a long identity string was clipped and the button sat in dead space below it.
+    // Content now lives in a scroll view and the label consumes its own height.
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, startY, parent.bounds.size.width, parent.bounds.size.height - startY)];
+    scroll.backgroundColor = UIColor.clearColor;
+    scroll.showsVerticalScrollIndicator = YES;
+    [parent addSubview:scroll];
+
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, scroll.bounds.size.width, 1)];
+    container.backgroundColor = UIColor.clearColor;
+    [scroll addSubview:container];
+
+    CGFloat labelWidth = container.bounds.size.width - 28;
+    UILabel* label=[[UILabel alloc] initWithFrame:CGRectMake(14, 0, labelWidth, 100)];
     label.text=[NSString stringWithFormat:@"%s\nOB56 · LOCAL MODE · NO API\n%@",PanelTitle(),OB56RuntimeReady() ? @"Matching game binary loaded" : @"Waiting for matching OB56 binary"];
     label.font=fontRegular ?: [UIFont systemFontOfSize:14];
     label.textColor=self.panelAccentColor; label.numberOfLines=0;
-    [parent addSubview:label];
-    CGFloat y=startY+110;
-    [self addActionButtonTo:parent atY:&y withIcon:iconAccount iconTint:self.panelAccentColor text:@"Telegram Channel" actionBlock:^{PanelOpenChannel();}];
+    [label sizeToFit];
+    // sizeToFit may shrink the width; keep it inside the padded column.
+    CGRect labelFrame = label.frame;
+    labelFrame.size.width = MIN(MAX(labelFrame.size.width, 1.0), labelWidth);
+    label.frame = labelFrame;
+    [container addSubview:label];
+
+    CGFloat y = CGRectGetMaxY(label.frame) + 10;
+    [self addActionButtonTo:container atY:&y withIcon:iconAccount iconTint:self.panelAccentColor text:@"Telegram Channel" actionBlock:^{PanelOpenChannel();}];
+
+    container.frame = CGRectMake(0, 0, scroll.bounds.size.width, y + 8);
+    scroll.contentSize = container.frame.size;
 }
 
 - (void)buildVersionViewInto:(UIView *)parent startY:(CGFloat)startY {
-    CGFloat y = startY;
+    // FIX: the version tab had no scroll view, so on a clamped (shorter) panel the
+    // build text was clipped at the bottom edge. Wrap it like the other tabs.
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, startY, parent.bounds.size.width, parent.bounds.size.height - startY)];
+    scroll.backgroundColor = UIColor.clearColor;
+    scroll.showsVerticalScrollIndicator = YES;
+    [parent addSubview:scroll];
+
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, scroll.bounds.size.width, 1)];
+    container.backgroundColor = UIColor.clearColor;
+    [scroll addSubview:container];
+
+    CGFloat y = 0;
 
 NSString *version = (g_savedVersionName.size() > 0)
     ? [NSString stringWithUTF8String:g_savedVersionName.c_str()]
@@ -2146,12 +2241,15 @@ NSString *version = (g_savedVersionName.size() > 0)
             }
         }
 
-        UILabel *trialLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, y, parent.bounds.size.width - 28, 100)];
+        UILabel *trialLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, y, container.bounds.size.width - 28, 100)];
         trialLabel.attributedText = attr;
         trialLabel.numberOfLines = 0;
         [trialLabel sizeToFit];
-        [parent addSubview:trialLabel];
-        y += trialLabel.frame.size.height + 10;
+        CGRect trialFrame = trialLabel.frame;
+        trialFrame.size.width = MIN(MAX(trialFrame.size.width, 1.0), container.bounds.size.width - 28);
+        trialLabel.frame = trialFrame;
+        [container addSubview:trialLabel];
+        y = CGRectGetMaxY(trialLabel.frame) + 10;
     }
 
     NSTimeInterval ts = g_versionCreatedTimestamp;
@@ -2203,11 +2301,18 @@ if (currentLanguage == AppLanguagePortuguese) {
         [attrBuild addAttribute:NSForegroundColorAttributeName value:highlightColor range:r3];
     }
 
-    UILabel *buildLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, y, parent.bounds.size.width - 28, 20)];
+    UILabel *buildLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, y, container.bounds.size.width - 28, 20)];
     buildLabel.attributedText = attrBuild;
     buildLabel.numberOfLines = 0;
     [buildLabel sizeToFit];
-    [parent addSubview:buildLabel];
+    CGRect buildFrame = buildLabel.frame;
+    buildFrame.size.width = MIN(MAX(buildFrame.size.width, 1.0), container.bounds.size.width - 28);
+    buildLabel.frame = buildFrame;
+    [container addSubview:buildLabel];
+    y = CGRectGetMaxY(buildLabel.frame) + 8;
+
+    container.frame = CGRectMake(0, 0, scroll.bounds.size.width, y);
+    scroll.contentSize = container.frame.size;
 }
 
 - (void)handlePan:(UIPanGestureRecognizer *)gesture {
@@ -2227,6 +2332,22 @@ if (currentLanguage == AppLanguagePortuguese) {
         CGFloat dx = globalTouch.x - initialTouchPoint.x;
         CGFloat dy = globalTouch.y - initialTouchPoint.y;
         CGPoint newCenter = CGPointMake(menuContainer.center.x + dx, menuContainer.center.y + dy);
+
+        // The panel could be dragged completely off-screen, which clipped the header
+        // (the drag hotspot) and left the user unable to move it back. Keep the panel
+        // centred-clamped inside the visible bounds.
+        CGRect bounds = self.view.bounds;
+        CGFloat halfW = menuContainer.bounds.size.width / 2.0;
+        CGFloat halfH = menuContainer.bounds.size.height / 2.0;
+        CGFloat minCenterX = CGRectGetMinX(bounds) + halfW;
+        CGFloat maxCenterX = CGRectGetMaxX(bounds) - halfW;
+        CGFloat minCenterY = CGRectGetMinY(bounds) + halfH;
+        CGFloat maxCenterY = CGRectGetMaxY(bounds) - halfH;
+        if (minCenterX > maxCenterX) { minCenterX = maxCenterX = CGRectGetMidX(bounds); }
+        if (minCenterY > maxCenterY) { minCenterY = maxCenterY = CGRectGetMidY(bounds); }
+        newCenter.x = MIN(MAX(newCenter.x, minCenterX), maxCenterX);
+        newCenter.y = MIN(MAX(newCenter.y, minCenterY), maxCenterY);
+
         menuContainer.center = newCenter;
         initialTouchPoint = globalTouch;
 
